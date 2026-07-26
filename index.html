@@ -7,7 +7,7 @@
     <title>每日状态记录</title>
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="stylesheet" href="./styles.css?v=20260714-history-calendar-v1" />
+    <link rel="stylesheet" href="./styles.css?v=20260726-raw-report-v1" />
   </head>
   <body>
     <div class="app-shell">
@@ -129,7 +129,6 @@
                 <label><input type="checkbox" name="dietTags" value="偏多" />偏多</label>
                 <label><input type="checkbox" name="dietTags" value="偏少" />偏少</label>
               </div>
-              <div class="estimate-box" id="nutritionEstimate"></div>
             </section>
 
             <section class="panel form-section">
@@ -138,7 +137,6 @@
                 <span>今天练了什么</span>
                 <textarea id="workoutText" name="workoutText" rows="7" placeholder="Push&#10;Smith Shoulder Press&#10;60x8&#10;60x8&#10;60x7&#10;Lateral Raise&#10;12x15&#10;12x15"></textarea>
               </label>
-              <div class="estimate-box" id="workoutEstimate"></div>
             </section>
 
             <section class="panel form-section">
@@ -256,13 +254,14 @@
             </div>
             <textarea id="reportOutput" class="report-output" rows="22" spellcheck="false"></textarea>
           </section>
+
         </section>
       </main>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-    <script src="./core.js?v=20260714-history-calendar-v1"></script>
-    <script src="./app.js?v=20260714-history-calendar-v1"></script>
+    <script src="./core.js?v=20260726-raw-report-v1"></script>
+    <script src="./app.js?v=20260726-raw-report-v1"></script>
   </body>
 </html>

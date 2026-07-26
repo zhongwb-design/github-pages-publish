@@ -149,7 +149,6 @@
     setChecked("bodyTags", normalized.bodyTags);
     setOptionalScore("stress", normalized.stress);
     setOptionalScore("trainingRpe", normalized.trainingRpe);
-    updateLiveEstimates();
   }
 
   function updateMetrics() {
@@ -161,29 +160,6 @@
     $("#weightAverage").textContent = weightAvg ? `${weightAvg}kg` : "--";
     $("#streakCount").textContent = `${core.currentStreak(state.records, today)}天`;
     $("#weekWorkouts").textContent = `${weekSummary.workouts}次`;
-  }
-
-  function updateLiveEstimates() {
-    const dietText = core.composeDietText({
-      lunch: $("#lunchText").value,
-      dinner: $("#dinnerText").value,
-      lateNight: $("#lateNightText").value,
-    });
-    const nutrition = core.estimateNutrition(dietText);
-    const matched = nutrition.matched.slice(0, 4).map((item) => item.name).join("、");
-    $("#nutritionEstimate").textContent = nutrition.matched.length
-      ? `估算 ${nutrition.calories} kcal，蛋白 ${nutrition.protein}g，碳水 ${nutrition.carbs}g，脂肪 ${nutrition.fat}g。已识别：${matched}${nutrition.unmatchedCount ? `；未识别 ${nutrition.unmatchedCount} 项` : ""}`
-      : "输入饮食后自动估算热量和宏量营养。";
-
-    const workout = core.parseWorkout($("#workoutText").value);
-    const exerciseText = workout.exercises
-      .filter((exercise) => exercise.sets.length)
-      .slice(0, 3)
-      .map((exercise) => `${exercise.name} ${exercise.sets.length}组`)
-      .join("，");
-    $("#workoutEstimate").textContent = workout.exercises.length
-      ? `解析 ${workout.exercises.length} 个动作，${workout.totalSets} 组，估算容量 ${workout.totalVolume}kg${exerciseText ? `。${exerciseText}` : ""}`
-      : "输入训练后自动解析动作、组数和容量。";
   }
 
   function addMonths(monthDate, amount) {
@@ -256,13 +232,9 @@
     }
     list.innerHTML = records
       .map((record) => {
-        const nutrition = core.estimateNutrition(record.dietText);
-        const workout = core.parseWorkout(record.workoutText);
         const chips = [
           record.weight ? `${record.weight}kg` : "",
           record.sleepHours ? `${record.sleepHours}h睡眠` : "",
-          nutrition.calories ? `${nutrition.calories}kcal` : "",
-          workout.totalSets ? `${workout.totalSets}组训练` : "",
           Object.values(record.mealSources || {}).some(Boolean) ? core.formatMealSources(record.mealSources) : "",
           ...record.dietTags,
           ...record.bodyTags,
@@ -398,10 +370,6 @@
 
     $("#sleepQuality").addEventListener("input", () => {
       $("#sleepQualityValue").textContent = $("#sleepQuality").value;
-    });
-
-    ["lunchText", "dinnerText", "lateNightText", "workoutText"].forEach((id) => {
-      $(`#${id}`).addEventListener("input", updateLiveEstimates);
     });
 
     $$(".optional-score").forEach((row) => {

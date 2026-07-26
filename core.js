@@ -399,59 +399,34 @@
     return count;
   }
 
-  function countBy(items) {
-    return items.reduce((map, item) => {
-      if (!item) return map;
-      map[item] = (map[item] || 0) + 1;
-      return map;
-    }, {});
-  }
-
-  function formatCountMap(map) {
-    const entries = Object.entries(map).sort((a, b) => b[1] - a[1]);
-    if (!entries.length) return "无";
-    return entries.map(([key, value]) => `${key}${value}天`).join("，");
-  }
-
   function summarizeRange(records, startDate, endDate) {
     const rangeRecords = recordsInRange(records, startDate, endDate);
-    const nutritionList = rangeRecords.map((record) => estimateNutrition(record.dietText));
-    const workoutList = rangeRecords.map((record) => ({ record, parsed: parseWorkout(record.workoutText) }));
-    const dietTags = rangeRecords.flatMap((record) => record.dietTags);
-    const bodyTags = rangeRecords.flatMap((record) => record.bodyTags);
-    const exerciseNames = workoutList.flatMap((item) => item.parsed.exercises.map((exercise) => exercise.name));
+    const expectedDays = Math.round((parseDate(endDate) - parseDate(startDate)) / 86400000) + 1;
+    const recordedDays = new Set(rangeRecords.map((record) => record.date)).size;
+    const countRecordedValues = (field) => rangeRecords.filter((record) => Number.isFinite(record[field])).length;
+    const stepsValues = rangeRecords.map((record) => record.steps).filter(Number.isFinite);
+    const stepsTotal = stepsValues.reduce((sum, value) => sum + value, 0);
+    const cardioSessions = rangeRecords.filter((record) => record.cardioText.trim()).length;
 
     return {
       records: rangeRecords,
-      expectedDays: Math.round((parseDate(endDate) - parseDate(startDate)) / 86400000) + 1,
+      expectedDays,
+      recordedDays,
+      missingDays: Math.max(0, expectedDays - recordedDays),
       weightAverage: average(rangeRecords.map((record) => record.weight), 2),
+      weightRecordedDays: countRecordedValues("weight"),
       sleepAverage: average(rangeRecords.map((record) => record.sleepHours), 1),
+      sleepRecordedDays: countRecordedValues("sleepHours"),
       sleepQualityAverage: average(rangeRecords.map((record) => record.sleepQuality), 1),
+      sleepQualityRecordedDays: countRecordedValues("sleepQuality"),
       stressAverage: average(rangeRecords.map((record) => record.stress), 1),
+      stressRecordedDays: countRecordedValues("stress"),
       trainingRpeAverage: average(rangeRecords.map((record) => record.trainingRpe), 1),
-      stepsAverage: Math.round(average(rangeRecords.map((record) => record.steps), 0) || 0) || null,
-      nutritionAverage: {
-        calories: Math.round(average(nutritionList.map((item) => item.calories), 0) || 0) || null,
-        protein: average(nutritionList.map((item) => item.protein), 1),
-        carbs: average(nutritionList.map((item) => item.carbs), 1),
-        fat: average(nutritionList.map((item) => item.fat), 1),
-      },
-      workouts: workoutList.filter((item) => item.record.workoutText.trim()).length,
-      cardioSessions: rangeRecords.filter((record) => record.cardioText.trim()).length,
-      totalSets: workoutList.reduce((sum, item) => sum + item.parsed.totalSets, 0),
-      totalVolume: workoutList.reduce((sum, item) => sum + item.parsed.totalVolume, 0),
-      dietTagCounts: countBy(dietTags),
-      bodyTagCounts: countBy(bodyTags),
-      statusCounts: countBy(rangeRecords.map((record) => record.dailyStatus)),
-      exerciseCounts: countBy(exerciseNames),
-      recentExercises: workoutList
-        .flatMap((item) =>
-          item.parsed.exercises
-            .filter((exercise) => exercise.sets.length)
-            .slice(0, 4)
-            .map((exercise) => `${exercise.name}: ${setsToText(exercise.sets)}`)
-        )
-        .slice(-8),
+      trainingRpeRecordedDays: countRecordedValues("trainingRpe"),
+      stepsAverage: expectedDays ? Math.round(stepsTotal / expectedDays) : null,
+      stepsRecordedDays: stepsValues.length,
+      workouts: rangeRecords.filter((record) => record.workoutText.trim()).length,
+      cardioDailyAverage: expectedDays ? round(cardioSessions / expectedDays, 2) : null,
       feedback: rangeRecords
         .filter((record) => record.feedbackText.trim() || record.noteText.trim())
         .map((record) => `${formatDateCn(record.date)}：${[record.feedbackText, record.noteText].filter(Boolean).join("；")}`)
@@ -479,18 +454,10 @@
     return entries.length ? entries.join("\n") : `- ${emptyText}`;
   }
 
-  function formatMealSourceEntries(records) {
-    const entries = records
-      .filter((record) => Object.values(record.mealSources || {}).some(Boolean))
-      .map((record) => `- ${formatDateCn(record.date)}：${formatMealSources(record.mealSources, true)}`);
-    return entries.length ? entries.join("\n") : "- 无饮食场景记录";
-  }
-
-  function formatMealTextLine(label, source, text) {
-    const sourceText = source ? `（${source}）` : "";
+  function formatMealTextLine(label, text) {
     const lines = String(text || "").trim().split(/\r?\n/);
     if (!lines.length || !lines[0]) return "";
-    return [`  ${label}${sourceText}：${lines[0]}`, ...lines.slice(1).map((line) => `    ${line}`)].join("\n");
+    return [`  ${label}：${lines[0]}`, ...lines.slice(1).map((line) => `    ${line}`)].join("\n");
   }
 
   function formatMealTextEntries(records) {
@@ -498,7 +465,7 @@
       .filter((record) => String(record.dietText || "").trim())
       .map((record) => {
         const mealLines = Object.entries(MEAL_SOURCE_LABELS)
-          .map(([key, label]) => formatMealTextLine(label, record.mealSources?.[key], record.mealTexts?.[key]))
+          .map(([key, label]) => formatMealTextLine(label, record.mealTexts?.[key]))
           .filter(Boolean);
         if (mealLines.length) return `- ${formatDateCn(record.date)}：\n${mealLines.join("\n")}`;
         return `- ${formatDateCn(record.date)}：\n${indentRawText(record.dietText)}`;
@@ -513,47 +480,94 @@
     return entries.length ? entries.join("\n") : "- 无";
   }
 
+  function formatTextEntries(records, field, emptyText) {
+    const entries = records
+      .filter((record) => String(record[field] || "").trim())
+      .map((record) => `- ${formatDateCn(record.date)}：${record[field]}`);
+    return entries.length ? entries.join("\n") : `- ${emptyText}`;
+  }
+
+  function formatTagEntries(records, field, emptyText) {
+    const entries = records
+      .filter((record) => Array.isArray(record[field]) && record[field].length)
+      .map((record) => `- ${formatDateCn(record.date)}：${record[field].join("，")}`);
+    return entries.length ? entries.join("\n") : `- ${emptyText}`;
+  }
+
+  function formatMeasuredAverage(value, suffix, recordedDays) {
+    return `${valueOrDash(value, suffix)}（按${recordedDays}天有效记录平均）`;
+  }
+
+  function getReportRange(type, selectedDate) {
+    if (type === "monthly") {
+      const selected = parseDate(selectedDate) || new Date();
+      const year = selected.getFullYear();
+      const month = selected.getMonth() + 1;
+      const days = new Date(year, month, 0).getDate();
+      const monthText = String(month).padStart(2, "0");
+      return {
+        startDate: `${year}-${monthText}-01`,
+        endDate: `${year}-${monthText}-${String(days).padStart(2, "0")}`,
+      };
+    }
+    const days = REPORT_TYPES[type].days;
+    return {
+      startDate: addDays(selectedDate, -(days - 1)),
+      endDate: selectedDate,
+    };
+  }
+
   function generateReport(records, options = {}) {
     const type = REPORT_TYPES[options.type] ? options.type : "weekly";
-    const endDate = options.endDate || todayISO();
-    const days = REPORT_TYPES[type].days;
-    const startDate = addDays(endDate, -(days - 1));
+    const selectedDate = options.endDate || todayISO();
+    const { startDate, endDate } = getReportRange(type, selectedDate);
     const summary = summarizeRange(records, startDate, endDate);
-    const rollingAverage = rollingWeightAverage(records, endDate, 7);
+    const rollingWeightRecords = recordsInRange(records, addDays(endDate, -6), endDate).filter((record) =>
+      Number.isFinite(record.weight)
+    );
+    const rollingAverage = average(rollingWeightRecords.map((record) => record.weight), 2);
 
     return [
       `${formatDateCn(endDate)} ${REPORT_TYPES[type].label}`,
       "",
       `周期：${formatDateCn(startDate)} - ${formatDateCn(endDate)}`,
-      `记录天数：${summary.records.length}/${summary.expectedDays}`,
+      `周期天数：${summary.expectedDays}天`,
+      `已记录天数：${summary.recordedDays}天`,
+      `未记录天数：${summary.missingDays}天`,
       "",
       "身体与恢复",
-      `- 周期平均体重：${valueOrDash(summary.weightAverage, "kg")}`,
-      `- 7日体重均值：${valueOrDash(rollingAverage, "kg")}`,
-      `- 平均睡眠：${valueOrDash(summary.sleepAverage, "h")}`,
-      `- 睡眠质量：${valueOrDash(summary.sleepQualityAverage, "/10")}`,
-      `- 今日状态分布：${formatCountMap(summary.statusCounts)}`,
-      `- 压力：${valueOrDash(summary.stressAverage, "/10")}`,
+      `- 周期平均体重：${formatMeasuredAverage(summary.weightAverage, "kg", summary.weightRecordedDays)}`,
+      `- 7日体重均值：${formatMeasuredAverage(rollingAverage, "kg", rollingWeightRecords.length)}`,
+      `- 平均睡眠：${formatMeasuredAverage(summary.sleepAverage, "h", summary.sleepRecordedDays)}`,
+      `- 睡眠质量：${formatMeasuredAverage(summary.sleepQualityAverage, "/10", summary.sleepQualityRecordedDays)}`,
+      `- 压力：${formatMeasuredAverage(summary.stressAverage, "/10", summary.stressRecordedDays)}`,
+      "每日状态记录",
+      formatTextEntries(summary.records, "dailyStatus", "无状态记录"),
       "",
       "饮食原文",
       formatMealTextEntries(summary.records),
-      "饮食场景",
-      formatMealSourceEntries(summary.records),
-      `- 饮食标签：${formatCountMap(summary.dietTagCounts)}`,
+      "饮食标签记录",
+      formatTagEntries(summary.records, "dietTags", "无饮食标签记录"),
       "",
       "训练原文",
       formatRawEntries(summary.records, "workoutText", "无训练记录"),
+      `- 训练强度 RPE 平均：${formatMeasuredAverage(
+        summary.trainingRpeAverage,
+        "/10",
+        summary.trainingRpeRecordedDays
+      )}`,
       "训练强度 RPE 记录",
       formatScoreEntries(summary.records, "trainingRpe"),
       "",
       "活动",
-      `- 平均步数：${valueOrDash(summary.stepsAverage, "步")}`,
-      `- 有氧次数：${summary.cardioSessions}次`,
+      `- 日均步数：${valueOrDash(summary.stepsAverage, "步/天")}（按完整${summary.expectedDays}个自然日计算；有效记录${summary.stepsRecordedDays}天，未填写按0计）`,
+      `- 日均有氧记录：${valueOrDash(summary.cardioDailyAverage, "次/天")}（按完整${summary.expectedDays}个自然日计算）`,
       "有氧记录",
       formatRawEntries(summary.records, "cardioText", "无有氧记录"),
       "",
       "身体反馈与备注",
-      `- 身体标签：${formatCountMap(summary.bodyTagCounts)}`,
+      "身体标签记录",
+      formatTagEntries(summary.records, "bodyTags", "无身体标签记录"),
       summary.feedback.length ? summary.feedback.map((item) => `- ${item}`).join("\n") : "- 无",
       "",
       "请 AI 重点评估",
@@ -566,8 +580,6 @@
 
   function generateDailySummary(record) {
     const normalized = normalizeRecord(record);
-    const nutrition = estimateNutrition(normalized.dietText);
-    const workout = parseWorkout(normalized.workoutText);
     return [
       `${formatDateCn(normalized.date)} 每日记录`,
       `体重：${valueOrDash(normalized.weight, "kg")}`,
@@ -575,8 +587,7 @@
       `状态：${normalized.dailyStatus || "未记录"}`,
       `饮食场景：${formatMealSources(normalized.mealSources, true)}`,
       `饮食内容：\n${indentRawText(normalized.dietText || "无")}`,
-      `饮食估算：${nutrition.calories || "--"} kcal，蛋白 ${nutrition.protein || "--"}g，碳水 ${nutrition.carbs || "--"}g，脂肪 ${nutrition.fat || "--"}g`,
-      `训练：${workout.totalSets}组，容量 ${workout.totalVolume}kg`,
+      `训练内容：\n${indentRawText(normalized.workoutText || "无")}`,
       `活动：${valueOrDash(normalized.steps, "步")}，${normalized.cardioText || "无有氧记录"}`,
       `快速标签：${[...normalized.dietTags, ...normalized.bodyTags].join("，") || "无"}`,
       `反馈：${normalized.feedbackText || "无"}`,

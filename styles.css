@@ -312,17 +312,6 @@ output {
   accent-color: var(--accent);
 }
 
-.estimate-box {
-  min-height: 42px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--soft);
-  color: #23483d;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
 .optional-score {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 54px;

@@ -1,10 +1,10 @@
-const CACHE_NAME = "body-log-v1-20260714-history-calendar-v1";
+const CACHE_NAME = "body-log-v1-20260726-raw-report-v1";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=20260714-history-calendar-v1",
-  "./core.js?v=20260714-history-calendar-v1",
-  "./app.js?v=20260714-history-calendar-v1",
+  "./styles.css?v=20260726-raw-report-v1",
+  "./core.js?v=20260726-raw-report-v1",
+  "./app.js?v=20260726-raw-report-v1",
   "./icon.svg",
   "./manifest.webmanifest",
 ];
