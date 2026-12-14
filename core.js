@@ -53,6 +53,7 @@
   };
 
   const MEAL_SOURCE_VALUES = new Set(["外卖", "外食", "家常"]);
+  const PLACEHOLDER_TEXTS = new Set(["未记录", "--"]);
 
   function todayISO() {
     return toISODate(new Date());
@@ -85,15 +86,42 @@
   }
 
   function toNumber(value) {
-    if (value === "" || value === null || value === undefined) return null;
-    const num = Number(value);
-    return Number.isFinite(num) ? num : null;
+    if (typeof value === "number") {
+      return Number.isFinite(value) ? value : null;
+    }
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? num : null;
+    }
+    return null;
+  }
+
+  function isValidMetricValue(field, value) {
+    if (!Number.isFinite(value)) return false;
+    switch (field) {
+      case "weight":
+        return value > 0;
+      case "sleepHours":
+        return value >= 0 && value <= 24;
+      case "sleepQuality":
+      case "stress":
+      case "trainingRpe":
+        return value >= 1 && value <= 10;
+      case "steps":
+        return value >= 0;
+      default:
+        return true;
+    }
   }
 
   function round(value, digits = 1) {
     if (!Number.isFinite(value)) return null;
     const base = 10 ** digits;
-    return Math.round(value * base) / base;
+    const adjusted = value + (value >= 0 ? Number.EPSILON : -Number.EPSILON);
+    const result = Math.round(adjusted * base) / base;
+    return Object.is(result, -0) ? 0 : result;
   }
 
   function average(values, digits = 1) {
@@ -316,7 +344,9 @@
     const lines = Object.entries(MEAL_SOURCE_LABELS)
       .map(([key, label]) => (normalized[key] ? `${label}：${normalized[key]}` : ""))
       .filter(Boolean);
-    return lines.length ? lines.join("\n") : String(fallbackText || "").trim();
+    if (lines.length) return lines.join("\n");
+    const fallbackParsed = parseLegacyMealTexts(fallbackText);
+    return Object.values(fallbackParsed).some(Boolean) ? String(fallbackText || "").trim() : "";
   }
 
   function formatMealSources(mealSources, includeEmpty = false) {
@@ -332,40 +362,94 @@
   }
 
   function normalizeRecord(record) {
-    const mealTexts = normalizeMealTexts(record);
+    const source = record && typeof record === "object" ? record : {};
+    const mealTexts = normalizeMealTexts(source);
     return {
-      id: record.id || `${record.date || todayISO()}-${Date.now()}`,
-      date: record.date || todayISO(),
-      weight: toNumber(record.weight),
-      sleepHours: toNumber(record.sleepHours),
-      sleepQuality: toNumber(record.sleepQuality),
-      dailyStatus: record.dailyStatus || "",
+      id: source.id || `${source.date || todayISO()}-${Date.now()}`,
+      date: source.date || todayISO(),
+      weight: toNumber(source.weight),
+      sleepHours: toNumber(source.sleepHours),
+      sleepQuality: toNumber(source.sleepQuality),
+      dailyStatus: source.dailyStatus || "",
       mealTexts,
-      dietText: composeDietText(mealTexts, record.dietText),
-      mealSources: normalizeMealSources(record),
-      workoutText: record.workoutText || "",
-      steps: toNumber(record.steps),
-      cardioText: record.cardioText || "",
-      feedbackText: record.feedbackText || "",
-      noteText: record.noteText || "",
-      dietTags: Array.isArray(record.dietTags) ? record.dietTags : [],
-      bodyTags: Array.isArray(record.bodyTags) ? record.bodyTags : [],
-      hunger: toNumber(record.hunger),
-      stress: toNumber(record.stress),
-      trainingRpe: toNumber(record.trainingRpe),
-      createdAt: record.createdAt || new Date().toISOString(),
-      updatedAt: record.updatedAt || new Date().toISOString(),
+      dietText: composeDietText(mealTexts, source.dietText),
+      mealSources: normalizeMealSources(source),
+      workoutText: source.workoutText || "",
+      steps: toNumber(source.steps),
+      cardioText: source.cardioText || "",
+      feedbackText: source.feedbackText || "",
+      noteText: source.noteText || "",
+      dietTags: Array.isArray(source.dietTags) ? [...source.dietTags] : [],
+      bodyTags: Array.isArray(source.bodyTags) ? [...source.bodyTags] : [],
+      hunger: toNumber(source.hunger),
+      stress: toNumber(source.stress),
+      trainingRpe: toNumber(source.trainingRpe),
+      createdAt: source.createdAt || new Date().toISOString(),
+      updatedAt: source.updatedAt || new Date().toISOString(),
     };
+  }
+
+  function cleanText(value) {
+    return String(value || "").trim();
+  }
+
+  function hasValidStatus(record) {
+    const text = cleanText(record.dailyStatus);
+    return Boolean(text) && !PLACEHOLDER_TEXTS.has(text);
+  }
+
+  function cleanTags(tags) {
+    if (!Array.isArray(tags)) return [];
+    return tags.map((tag) => cleanText(tag)).filter((tag) => Boolean(tag) && !PLACEHOLDER_TEXTS.has(tag));
+  }
+
+  function hasValidDietContent(record) {
+    if (record.mealTexts && typeof record.mealTexts === "object") {
+      if (Object.values(record.mealTexts).some((text) => Boolean(cleanText(text)))) {
+        return true;
+      }
+    }
+    const parsed = parseLegacyMealTexts(record.dietText);
+    return Object.values(parsed).some((text) => Boolean(cleanText(text)));
+  }
+
+  function hasValidRecordContent(record) {
+    return (
+      isValidMetricValue("weight", record.weight) ||
+      isValidMetricValue("stress", record.stress) ||
+      isValidMetricValue("trainingRpe", record.trainingRpe) ||
+      isValidMetricValue("steps", record.steps) ||
+      hasValidStatus(record) ||
+      hasValidDietContent(record) ||
+      cleanTags(record.dietTags).length > 0 ||
+      Boolean(cleanText(record.workoutText)) ||
+      Boolean(cleanText(record.cardioText)) ||
+      cleanTags(record.bodyTags).length > 0 ||
+      Boolean(cleanText(record.feedbackText)) ||
+      Boolean(cleanText(record.noteText))
+    );
   }
 
   function sortRecords(records) {
     return records.map(normalizeRecord).sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  function dedupeRecordsByDate(records) {
+    const byDate = new Map();
+    (Array.isArray(records) ? records : []).forEach((raw) => {
+      if (!raw || typeof raw !== "object") return;
+      const normalized = normalizeRecord(raw);
+      byDate.set(normalized.date, normalized);
+    });
+    return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
   function copyRecordToDate(record, targetDate) {
     const copied = normalizeRecord({
       ...record,
       date: targetDate,
+      sleepHours: null,
+      sleepQuality: null,
       hunger: null,
       createdAt: "",
       updatedAt: "",
@@ -380,16 +464,24 @@
   }
 
   function recordsInRange(records, startDate, endDate) {
-    return sortRecords(records).filter((record) => record.date >= startDate && record.date <= endDate);
+    if (!startDate || !endDate || startDate > endDate) return [];
+    return dedupeRecordsByDate(records).filter((record) => record.date >= startDate && record.date <= endDate);
   }
 
   function rollingWeightAverage(records, endDate, days = 7) {
     const startDate = addDays(endDate, -(days - 1));
-    return average(recordsInRange(records, startDate, endDate).map((record) => record.weight), 2);
+    const weights = recordsInRange(records, startDate, endDate)
+      .map((record) => record.weight)
+      .filter((value) => isValidMetricValue("weight", value));
+    return average(weights, 2);
   }
 
   function currentStreak(records, endDate = todayISO()) {
-    const dates = new Set(sortRecords(records).map((record) => record.date));
+    const dates = new Set(
+      dedupeRecordsByDate(records)
+        .filter(hasValidRecordContent)
+        .map((record) => record.date)
+    );
     let cursor = endDate;
     let count = 0;
     while (dates.has(cursor)) {
@@ -399,38 +491,108 @@
     return count;
   }
 
-  function summarizeRange(records, startDate, endDate) {
-    const rangeRecords = recordsInRange(records, startDate, endDate);
-    const expectedDays = Math.round((parseDate(endDate) - parseDate(startDate)) / 86400000) + 1;
-    const recordedDays = new Set(rangeRecords.map((record) => record.date)).size;
-    const countRecordedValues = (field) => rangeRecords.filter((record) => Number.isFinite(record[field])).length;
-    const stepsValues = rangeRecords.map((record) => record.steps).filter(Number.isFinite);
-    const stepsTotal = stepsValues.reduce((sum, value) => sum + value, 0);
-    const cardioSessions = rangeRecords.filter((record) => record.cardioText.trim()).length;
+  function countInclusiveDays(startDate, endDate) {
+    if (!startDate || !endDate || startDate > endDate) return 0;
+    const start = parseDate(startDate);
+    const end = parseDate(endDate);
+    if (!start || !end) return 0;
+    return Math.round((end - start) / 86400000) + 1;
+  }
+
+  function resolveStatisticalPeriod(plannedStartDate, plannedEndDate, currentDate = todayISO()) {
+    const plannedDays = countInclusiveDays(plannedStartDate, plannedEndDate);
+    if (!plannedStartDate || !plannedEndDate || plannedStartDate > currentDate) {
+      return {
+        plannedStartDate,
+        plannedEndDate,
+        plannedDays,
+        actualStartDate: null,
+        actualEndDate: null,
+        actualDays: 0,
+        isStarted: false,
+        isCompleted: false,
+      };
+    }
+    const isCompleted = plannedEndDate <= currentDate;
+    const actualStartDate = plannedStartDate;
+    const actualEndDate = isCompleted ? plannedEndDate : currentDate;
+    const actualDays = countInclusiveDays(actualStartDate, actualEndDate);
+    return {
+      plannedStartDate,
+      plannedEndDate,
+      plannedDays,
+      actualStartDate,
+      actualEndDate,
+      actualDays,
+      isStarted: true,
+      isCompleted,
+    };
+  }
+
+  function rawAverage(values) {
+    if (!values.length) return null;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  }
+
+  function computeMetricStats(dailyRecords, field) {
+    const values = dailyRecords
+      .map((record) => record[field])
+      .filter((value) => isValidMetricValue(field, value));
+    return {
+      recordedDays: values.length,
+      rawAverage: rawAverage(values),
+    };
+  }
+
+  function summarizeRange(records, startDate, endDate, options = {}) {
+    const currentDate = options.today || todayISO();
+    const period = resolveStatisticalPeriod(startDate, endDate, currentDate);
+    const rangeRecords = period.isStarted
+      ? recordsInRange(records, period.actualStartDate, period.actualEndDate)
+      : [];
+    const recordedDays = rangeRecords.filter(hasValidRecordContent).length;
+
+    const weightStats = computeMetricStats(rangeRecords, "weight");
+    const sleepStats = computeMetricStats(rangeRecords, "sleepHours");
+    const sleepQualityStats = computeMetricStats(rangeRecords, "sleepQuality");
+    const stressStats = computeMetricStats(rangeRecords, "stress");
+    const trainingRpeStats = computeMetricStats(rangeRecords, "trainingRpe");
+    const stepsStats = computeMetricStats(rangeRecords, "steps");
 
     return {
       records: rangeRecords,
-      expectedDays,
+      plannedStartDate: period.plannedStartDate,
+      plannedEndDate: period.plannedEndDate,
+      plannedDays: period.plannedDays,
+      actualStartDate: period.actualStartDate,
+      actualEndDate: period.actualEndDate,
+      actualDays: period.actualDays,
+      isStarted: period.isStarted,
+      isCompleted: period.isCompleted,
+      expectedDays: period.actualDays,
       recordedDays,
-      missingDays: Math.max(0, expectedDays - recordedDays),
-      weightAverage: average(rangeRecords.map((record) => record.weight), 2),
-      weightRecordedDays: countRecordedValues("weight"),
-      sleepAverage: average(rangeRecords.map((record) => record.sleepHours), 1),
-      sleepRecordedDays: countRecordedValues("sleepHours"),
-      sleepQualityAverage: average(rangeRecords.map((record) => record.sleepQuality), 1),
-      sleepQualityRecordedDays: countRecordedValues("sleepQuality"),
-      stressAverage: average(rangeRecords.map((record) => record.stress), 1),
-      stressRecordedDays: countRecordedValues("stress"),
-      trainingRpeAverage: average(rangeRecords.map((record) => record.trainingRpe), 1),
-      trainingRpeRecordedDays: countRecordedValues("trainingRpe"),
-      stepsAverage: expectedDays ? Math.round(stepsTotal / expectedDays) : null,
-      stepsRecordedDays: stepsValues.length,
-      workouts: rangeRecords.filter((record) => record.workoutText.trim()).length,
-      cardioDailyAverage: expectedDays ? round(cardioSessions / expectedDays, 2) : null,
+      weightRawAverage: weightStats.rawAverage,
+      weightAverage: round(weightStats.rawAverage, 2),
+      weightRecordedDays: weightStats.recordedDays,
+      sleepRawAverage: sleepStats.rawAverage,
+      sleepAverage: round(sleepStats.rawAverage, 1),
+      sleepRecordedDays: sleepStats.recordedDays,
+      sleepQualityRawAverage: sleepQualityStats.rawAverage,
+      sleepQualityAverage: round(sleepQualityStats.rawAverage, 1),
+      sleepQualityRecordedDays: sleepQualityStats.recordedDays,
+      stressRawAverage: stressStats.rawAverage,
+      stressAverage: round(stressStats.rawAverage, 1),
+      stressRecordedDays: stressStats.recordedDays,
+      trainingRpeRawAverage: trainingRpeStats.rawAverage,
+      trainingRpeAverage: round(trainingRpeStats.rawAverage, 1),
+      trainingRpeRecordedDays: trainingRpeStats.recordedDays,
+      stepsRawAverage: stepsStats.rawAverage,
+      stepsAverage: round(stepsStats.rawAverage, 0),
+      stepsRecordedDays: stepsStats.recordedDays,
+      workouts: rangeRecords.filter((record) => Boolean(cleanText(record.workoutText))).length,
       feedback: rangeRecords
-        .filter((record) => record.feedbackText.trim() || record.noteText.trim())
-        .map((record) => `${formatDateCn(record.date)}：${[record.feedbackText, record.noteText].filter(Boolean).join("；")}`)
-        .slice(-8),
+        .filter((record) => Boolean(cleanText(record.feedbackText)) || Boolean(cleanText(record.noteText)))
+        .map((record) => `${formatDateCn(record.date)}：${[cleanText(record.feedbackText), cleanText(record.noteText)].filter(Boolean).join("；")}`),
     };
   }
 
@@ -447,11 +609,11 @@
       .join("\n");
   }
 
-  function formatRawEntries(records, field, emptyText) {
+  function formatRawEntries(records, field) {
     const entries = records
-      .filter((record) => String(record[field] || "").trim())
+      .filter((record) => Boolean(cleanText(record[field])))
       .map((record) => `- ${formatDateCn(record.date)}：\n${indentRawText(record[field])}`);
-    return entries.length ? entries.join("\n") : `- ${emptyText}`;
+    return entries.join("\n");
   }
 
   function formatMealTextLine(label, text) {
@@ -462,7 +624,7 @@
 
   function formatMealTextEntries(records) {
     const entries = records
-      .filter((record) => String(record.dietText || "").trim())
+      .filter(hasValidDietContent)
       .map((record) => {
         const mealLines = Object.entries(MEAL_SOURCE_LABELS)
           .map(([key, label]) => formatMealTextLine(label, record.mealTexts?.[key]))
@@ -470,32 +632,34 @@
         if (mealLines.length) return `- ${formatDateCn(record.date)}：\n${mealLines.join("\n")}`;
         return `- ${formatDateCn(record.date)}：\n${indentRawText(record.dietText)}`;
       });
-    return entries.length ? entries.join("\n") : "- 无饮食记录";
+    return entries.join("\n");
   }
 
   function formatScoreEntries(records, field, suffix = "/10") {
     const entries = records
-      .filter((record) => Number.isFinite(record[field]))
+      .filter((record) => isValidMetricValue(field, record[field]))
       .map((record) => `- ${formatDateCn(record.date)}：${record[field]}${suffix}`);
-    return entries.length ? entries.join("\n") : "- 无";
+    return entries.join("\n");
   }
 
-  function formatTextEntries(records, field, emptyText) {
+  function formatStatusEntries(records) {
     const entries = records
-      .filter((record) => String(record[field] || "").trim())
-      .map((record) => `- ${formatDateCn(record.date)}：${record[field]}`);
-    return entries.length ? entries.join("\n") : `- ${emptyText}`;
+      .filter(hasValidStatus)
+      .map((record) => `- ${formatDateCn(record.date)}：${cleanText(record.dailyStatus)}`);
+    return entries.join("\n");
   }
 
-  function formatTagEntries(records, field, emptyText) {
+  function formatTagEntries(records, field) {
     const entries = records
-      .filter((record) => Array.isArray(record[field]) && record[field].length)
-      .map((record) => `- ${formatDateCn(record.date)}：${record[field].join("，")}`);
-    return entries.length ? entries.join("\n") : `- ${emptyText}`;
+      .map((record) => ({ date: record.date, tags: cleanTags(record[field]) }))
+      .filter((entry) => entry.tags.length > 0)
+      .map((entry) => `- ${formatDateCn(entry.date)}：${entry.tags.join("，")}`);
+    return entries.join("\n");
   }
 
-  function formatMeasuredAverage(value, suffix, recordedDays) {
-    return `${valueOrDash(value, suffix)}（按${recordedDays}天有效记录平均）`;
+  function formatEffectiveAverageLine(label, rawValue, digits, unit, recordedDays, actualDays) {
+    if (!recordedDays || !Number.isFinite(rawValue)) return "";
+    return `- ${label}：${round(rawValue, digits)}${unit}（${recordedDays}/${actualDays}天）`;
   }
 
   function getReportRange(type, selectedDate) {
@@ -517,65 +681,119 @@
     };
   }
 
+  function formatReportTitle(type, selectedDate, period, currentDate) {
+    if (type === "monthly") {
+      const selected = parseDate(selectedDate) || parseDate(currentDate) || new Date();
+      return `${selected.getFullYear()}.${selected.getMonth() + 1} ${REPORT_TYPES[type].label}`;
+    }
+    const titleDate = period.plannedEndDate <= currentDate ? period.plannedEndDate : currentDate;
+    return `${formatDateCn(titleDate)} ${REPORT_TYPES[type].label}`;
+  }
+
   function generateReport(records, options = {}) {
     const type = REPORT_TYPES[options.type] ? options.type : "weekly";
-    const selectedDate = options.endDate || todayISO();
+    const currentDate = options.today || todayISO();
+    const selectedDate = options.endDate || currentDate;
     const { startDate, endDate } = getReportRange(type, selectedDate);
-    const summary = summarizeRange(records, startDate, endDate);
-    const rollingWeightRecords = recordsInRange(records, addDays(endDate, -6), endDate).filter((record) =>
-      Number.isFinite(record.weight)
-    );
-    const rollingAverage = average(rollingWeightRecords.map((record) => record.weight), 2);
+    const summary = summarizeRange(records, startDate, endDate, { today: currentDate });
 
-    return [
-      `${formatDateCn(endDate)} ${REPORT_TYPES[type].label}`,
-      "",
-      `周期：${formatDateCn(startDate)} - ${formatDateCn(endDate)}`,
-      `周期天数：${summary.expectedDays}天`,
+    const title = formatReportTitle(type, selectedDate, summary, currentDate);
+    const headerBlock = [
+      `计划周期：${formatDateCn(summary.plannedStartDate)} - ${formatDateCn(summary.plannedEndDate)}`,
+      summary.isStarted
+        ? `统计周期：${formatDateCn(summary.actualStartDate)} - ${formatDateCn(summary.actualEndDate)}`
+        : "统计周期：未开始",
+      `统计天数：${summary.actualDays}天`,
       `已记录天数：${summary.recordedDays}天`,
-      `未记录天数：${summary.missingDays}天`,
-      "",
-      "身体与恢复",
-      `- 周期平均体重：${formatMeasuredAverage(summary.weightAverage, "kg", summary.weightRecordedDays)}`,
-      `- 7日体重均值：${formatMeasuredAverage(rollingAverage, "kg", rollingWeightRecords.length)}`,
-      `- 平均睡眠：${formatMeasuredAverage(summary.sleepAverage, "h", summary.sleepRecordedDays)}`,
-      `- 睡眠质量：${formatMeasuredAverage(summary.sleepQualityAverage, "/10", summary.sleepQualityRecordedDays)}`,
-      `- 压力：${formatMeasuredAverage(summary.stressAverage, "/10", summary.stressRecordedDays)}`,
-      "每日状态记录",
-      formatTextEntries(summary.records, "dailyStatus", "无状态记录"),
-      "",
-      "饮食原文",
-      formatMealTextEntries(summary.records),
-      "饮食标签记录",
-      formatTagEntries(summary.records, "dietTags", "无饮食标签记录"),
-      "",
-      "训练原文",
-      formatRawEntries(summary.records, "workoutText", "无训练记录"),
-      `- 训练强度 RPE 平均：${formatMeasuredAverage(
-        summary.trainingRpeAverage,
-        "/10",
-        summary.trainingRpeRecordedDays
-      )}`,
-      "训练强度 RPE 记录",
-      formatScoreEntries(summary.records, "trainingRpe"),
-      "",
-      "活动",
-      `- 日均步数：${valueOrDash(summary.stepsAverage, "步/天")}（按完整${summary.expectedDays}个自然日计算；有效记录${summary.stepsRecordedDays}天，未填写按0计）`,
-      `- 日均有氧记录：${valueOrDash(summary.cardioDailyAverage, "次/天")}（按完整${summary.expectedDays}个自然日计算）`,
-      "有氧记录",
-      formatRawEntries(summary.records, "cardioText", "无有氧记录"),
-      "",
-      "身体反馈与备注",
-      "身体标签记录",
-      formatTagEntries(summary.records, "bodyTags", "无身体标签记录"),
-      summary.feedback.length ? summary.feedback.map((item) => `- ${item}`).join("\n") : "- 无",
-      "",
-      "请 AI 重点评估",
-      "- 减脂或增肌速度是否合理",
-      "- 根据饮食原文判断热量和蛋白是否需要调整",
-      "- 根据训练原文判断训练安排、进步和疲劳是否合理",
-      "- 睡眠、压力、疼痛和恢复是否存在风险",
     ].join("\n");
+
+    const blocks = [title, headerBlock];
+
+    const bodyLines = [
+      formatEffectiveAverageLine(
+        "有效日平均体重",
+        summary.weightRawAverage,
+        2,
+        "kg",
+        summary.weightRecordedDays,
+        summary.actualDays
+      ),
+      formatEffectiveAverageLine(
+        "有效日平均压力",
+        summary.stressRawAverage,
+        1,
+        "/10",
+        summary.stressRecordedDays,
+        summary.actualDays
+      ),
+    ].filter(Boolean);
+    const statusEntries = formatStatusEntries(summary.records);
+    if (statusEntries) {
+      bodyLines.push("每日状态记录", statusEntries);
+    }
+    if (bodyLines.length) {
+      blocks.push(["身体与恢复", ...bodyLines].join("\n"));
+    }
+
+    const dietLines = [];
+    const mealEntries = formatMealTextEntries(summary.records);
+    if (mealEntries) {
+      dietLines.push("饮食原文", mealEntries);
+    }
+    const dietTagEntries = formatTagEntries(summary.records, "dietTags");
+    if (dietTagEntries) {
+      dietLines.push("饮食标签记录", dietTagEntries);
+    }
+    if (dietLines.length) {
+      blocks.push(dietLines.join("\n"));
+    }
+
+    const workoutLines = [];
+    const workoutEntries = formatRawEntries(summary.records, "workoutText");
+    if (workoutEntries) {
+      workoutLines.push("训练原文", workoutEntries);
+    }
+    const rpeEntries = formatScoreEntries(summary.records, "trainingRpe");
+    if (rpeEntries) {
+      workoutLines.push("训练强度 RPE 记录", rpeEntries);
+    }
+    if (workoutLines.length) {
+      blocks.push(workoutLines.join("\n"));
+    }
+
+    const activityLines = [];
+    const stepsLine = formatEffectiveAverageLine(
+      "有效日平均步数",
+      summary.stepsRawAverage,
+      0,
+      "步",
+      summary.stepsRecordedDays,
+      summary.actualDays
+    );
+    if (stepsLine) {
+      activityLines.push(stepsLine);
+    }
+    const cardioEntries = formatRawEntries(summary.records, "cardioText");
+    if (cardioEntries) {
+      activityLines.push("有氧记录", cardioEntries);
+    }
+    if (activityLines.length) {
+      blocks.push(["活动", ...activityLines].join("\n"));
+    }
+
+    const feedbackLines = [];
+    const bodyTagEntries = formatTagEntries(summary.records, "bodyTags");
+    if (bodyTagEntries) {
+      feedbackLines.push("身体标签记录", bodyTagEntries);
+    }
+    if (summary.feedback.length) {
+      feedbackLines.push(summary.feedback.map((item) => `- ${item}`).join("\n"));
+    }
+    if (feedbackLines.length) {
+      blocks.push(["身体反馈与备注", ...feedbackLines].join("\n"));
+    }
+
+    return blocks.join("\n\n");
   }
 
   function generateDailySummary(record) {
@@ -583,7 +801,6 @@
     return [
       `${formatDateCn(normalized.date)} 每日记录`,
       `体重：${valueOrDash(normalized.weight, "kg")}`,
-      `睡眠：${valueOrDash(normalized.sleepHours, "h")}，质量 ${valueOrDash(normalized.sleepQuality, "/10")}`,
       `状态：${normalized.dailyStatus || "未记录"}`,
       `饮食场景：${formatMealSources(normalized.mealSources, true)}`,
       `饮食内容：\n${indentRawText(normalized.dietText || "无")}`,
@@ -603,6 +820,8 @@
     addDays,
     formatDateCn,
     toNumber,
+    isValidMetricValue,
+    hasValidRecordContent,
     round,
     average,
     estimateNutrition,
@@ -613,9 +832,11 @@
     normalizeRecord,
     copyRecordToDate,
     sortRecords,
+    dedupeRecordsByDate,
     recordsInRange,
     rollingWeightAverage,
     currentStreak,
+    resolveStatisticalPeriod,
     summarizeRange,
     generateReport,
     generateDailySummary,

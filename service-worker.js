@@ -1,16 +1,18 @@
-const CACHE_NAME = "body-log-v1-20260726-raw-report-v1";
+const CACHE_NAME = "body-log-v1-20261214-report-stats-v3";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=20260726-raw-report-v1",
-  "./core.js?v=20260726-raw-report-v1",
-  "./app.js?v=20260726-raw-report-v1",
+  "./styles.css?v=20261214-report-stats-v3",
+  "./core.js?v=20261214-report-stats-v3",
+  "./app.js?v=20261214-report-stats-v3",
   "./icon.svg",
   "./manifest.webmanifest",
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: "reload" }))))
+  );
   self.skipWaiting();
 });
 

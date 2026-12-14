@@ -34,7 +34,16 @@
     const normalized = core.normalizeRecord({ ...record, updatedAt: new Date().toISOString() });
     const index = state.records.findIndex((item) => item.date === normalized.date);
     if (index >= 0) {
-      state.records[index] = { ...state.records[index], ...normalized };
+      const existing = state.records[index];
+      state.records[index] = {
+        ...existing,
+        ...normalized,
+        id: existing.id || normalized.id,
+        createdAt: existing.createdAt || normalized.createdAt,
+        sleepHours: normalized.sleepHours ?? existing.sleepHours ?? null,
+        sleepQuality: normalized.sleepQuality ?? existing.sleepQuality ?? null,
+        hunger: normalized.hunger ?? existing.hunger ?? null,
+      };
     } else {
       state.records.push(normalized);
     }
@@ -79,14 +88,14 @@
 
   function getOptionalScore(name) {
     const row = $(`.optional-score[data-score="${name}"]`);
-    return row.dataset.active === "true" ? Number($("input", row).value) : null;
+    return row && row.dataset.active === "true" ? Number($("input", row).value) : null;
   }
 
   function setOptionalScore(name, value) {
     const row = $(`.optional-score[data-score="${name}"]`);
     const input = $("input", row);
     const output = $("output", row);
-    if (Number.isFinite(value)) {
+    if (Number.isFinite(value) && value >= 1 && value <= 10) {
       row.dataset.active = "true";
       input.value = String(value);
       output.textContent = String(value);
@@ -98,11 +107,14 @@
   }
 
   function collectForm() {
+    const date = $("#date").value || core.todayISO();
+    const existing = recordForDate(date);
     return core.normalizeRecord({
-      date: $("#date").value || core.todayISO(),
+      id: existing ? existing.id : undefined,
+      date,
       weight: $("#weight").value,
-      sleepHours: $("#sleepHours").value,
-      sleepQuality: $("#sleepQuality").value,
+      sleepHours: existing ? existing.sleepHours : null,
+      sleepQuality: existing ? existing.sleepQuality : null,
       dailyStatus: $("#dailyStatus").value,
       mealTexts: {
         lunch: $("#lunchText").value,
@@ -121,18 +133,17 @@
       noteText: $("#noteText").value.trim(),
       dietTags: collectChecked("dietTags"),
       bodyTags: collectChecked("bodyTags"),
+      hunger: existing ? existing.hunger : null,
       stress: getOptionalScore("stress"),
       trainingRpe: getOptionalScore("trainingRpe"),
+      createdAt: existing ? existing.createdAt : undefined,
     });
   }
 
   function fillForm(record) {
-    const normalized = core.normalizeRecord(record || { date: core.todayISO(), sleepQuality: 5 });
+    const normalized = core.normalizeRecord(record || { date: core.todayISO() });
     $("#date").value = normalized.date;
     $("#weight").value = normalized.weight ?? "";
-    $("#sleepHours").value = normalized.sleepHours ?? "";
-    $("#sleepQuality").value = normalized.sleepQuality ?? 5;
-    $("#sleepQualityValue").textContent = String(normalized.sleepQuality ?? 5);
     $("#dailyStatus").value = normalized.dailyStatus;
     $("#lunchText").value = normalized.mealTexts.lunch;
     $("#dinnerText").value = normalized.mealTexts.dinner;
@@ -157,7 +168,7 @@
     const startWeek = core.addDays(today, -6);
     const weekSummary = core.summarizeRange(state.records, startWeek, today);
     $("#todayPill").textContent = core.formatDateCn(today);
-    $("#weightAverage").textContent = weightAvg ? `${weightAvg}kg` : "--";
+    $("#weightAverage").textContent = weightAvg !== null ? `${weightAvg}kg` : "--";
     $("#streakCount").textContent = `${core.currentStreak(state.records, today)}天`;
     $("#weekWorkouts").textContent = `${weekSummary.workouts}次`;
   }
@@ -342,7 +353,15 @@
         const incoming = JSON.parse(String(reader.result));
         if (!Array.isArray(incoming)) throw new Error("Invalid JSON");
         const map = new Map(state.records.map((record) => [record.date, record]));
-        incoming.map(core.normalizeRecord).forEach((record) => map.set(record.date, record));
+        incoming.map(core.normalizeRecord).forEach((record) => {
+          const previous = map.get(record.date);
+          if (previous) {
+            record.sleepHours = record.sleepHours ?? previous.sleepHours ?? null;
+            record.sleepQuality = record.sleepQuality ?? previous.sleepQuality ?? null;
+            record.hunger = record.hunger ?? previous.hunger ?? null;
+          }
+          map.set(record.date, record);
+        });
         state.records = Array.from(map.values());
         persistRecords();
         updateMetrics();
@@ -361,24 +380,24 @@
     });
 
     $("#newTodayBtn").addEventListener("click", () => {
-      fillForm(recordForDate(core.todayISO()) || { date: core.todayISO(), sleepQuality: 5 });
+      fillForm(recordForDate(core.todayISO()) || { date: core.todayISO() });
     });
 
     $("#date").addEventListener("change", () => {
-      fillForm(recordForDate($("#date").value) || { date: $("#date").value, sleepQuality: 5 });
-    });
-
-    $("#sleepQuality").addEventListener("input", () => {
-      $("#sleepQualityValue").textContent = $("#sleepQuality").value;
+      fillForm(recordForDate($("#date").value) || { date: $("#date").value });
     });
 
     $$(".optional-score").forEach((row) => {
       const input = $("input", row);
       const output = $("output", row);
-      input.addEventListener("input", () => {
+      const activateScore = () => {
         row.dataset.active = "true";
         output.textContent = input.value;
-      });
+      };
+      input.addEventListener("input", activateScore);
+      input.addEventListener("change", activateScore);
+      input.addEventListener("pointerdown", activateScore);
+      input.addEventListener("click", activateScore);
       $("button", row).addEventListener("click", () => {
         row.dataset.active = "false";
         input.value = "5";
@@ -413,7 +432,7 @@
       }
       if (copyDate) copyHistoryRecord(copyDate);
       if (createDate) {
-        fillForm({ date: createDate, sleepQuality: 5 });
+        fillForm({ date: createDate });
         setTab("today");
       }
       if (deleteDate && confirm(`删除 ${core.formatDateCn(deleteDate)} 的记录？`)) {
@@ -467,7 +486,7 @@
   function init() {
     loadRecords();
     bindEvents();
-    fillForm(recordForDate(core.todayISO()) || { date: core.todayISO(), sleepQuality: 5 });
+    fillForm(recordForDate(core.todayISO()) || { date: core.todayISO() });
     $("#reportEndDate").value = core.todayISO();
     updateMetrics();
     registerServiceWorker();
